@@ -120,7 +120,8 @@ function characteristic_pullbacks()
         roots = ((squareroot, sqrt), (fourthroot, sqrt ∘ sqrt))
         @testset "$(nameof(f)) rule" for (f, fref) in roots
             Random.seed!(sd)
-            t = DiagonalTensorMap(0.5 .+ rand(5), U1Space(0 => 2, 1 => 3))
+            # A repeated eigenvalue in one block exercises full variations at degeneracy.
+            t = DiagonalTensorMap([1.0, 1.0, 4.0], U1Space(0 => 2, 1 => 1))
             # real and diagonal, as the singular values
             test_root_rrule(f, fref, t)
             # complex and dense, as `s`

@@ -660,7 +660,7 @@ function absorb_inverse_roots_pullback(ΔC′, ΔE′, C, E, S, allocator)
     end
     # isqS = squareroot(is), is = inv(S)
     ΔS = map(is, isqS, ΔisqS) do i, q, Δq
-        return _inv_pullback(_squareroot_pullback(Δq, q, i), i)
+        return _inv_pullback(_root_pullback(Δq, i, q, 0.5), i)
     end
     return ΔC, ΔE, ΔS
 end

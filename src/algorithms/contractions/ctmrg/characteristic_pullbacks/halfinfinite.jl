@@ -19,8 +19,15 @@ function halfinfinite_characteristic_pullbacks(network, C, E, s, U, V, iSfp, all
     )
     EiCiEPLt = map(X -> twistdual(X, codomainind(X)), cache.EiCiEPL)
     PLpartt = map(X -> twistdual(X, codomainind(X)), cache.PLpart)
+    # At the fixed point the inverse spectrum is diagonal, so both Gram matrices
+    # share a fourth-root derivative. An all-ones seed gives its entrywise coefficients.
+    root_weights = map(cache.is, cache.isqsR) do i, q
+        d = DiagonalTensorMap(i)
+        seed = fill!(similar(q), one(scalartype(q)))
+        return MatrixAlgebraKit.power_pullback!(zero(q), d' * d, DiagonalTensorMap(q), seed, 0.25)
+    end
     vjp_env, vjp_state = _characteristic_pullbacks(
-        _halfinfinite_characteristic_pullback, (; cache..., EiCiEPLt, PLpartt, allocator)
+        _halfinfinite_characteristic_pullback, (; cache..., EiCiEPLt, PLpartt, root_weights, allocator)
     )
     return F, vjp_env, vjp_state
 end
@@ -79,7 +86,7 @@ function _halfinfinite_characteristic_pullback(cache, ΔF, ::Val{state}) where {
     (;
         coordinates, nrows, ncols, C, E, s, U, V, iSfp, is, isqsR, isqsL, Ud, Vd, iCi, Or, EC,
         PRpart, PR, PLpart, PL, EiCi, EPL, EiCiEPL, C´, E´, s´, λC, λE, λs, PREC, Y3, Y5,
-        EiCiEPLt, PLpartt, allocator,
+        EiCiEPLt, PLpartt, root_weights, allocator,
     ) = cache
     ΔF1, ΔF2, ΔF3, ΔF4, ΔF5 = ΔF
 
@@ -249,8 +256,9 @@ function _halfinfinite_characteristic_pullback(cache, ΔF, ::Val{state}) where {
 
     for co in coordinates
         # isqsR = fourthroot(is' is),  isqsL = fourthroot(is is'),  is = inv(s)
-        ΔtR = _fourthroot_pullback(ΔisqsR[co...], isqsR[co...], is[co...]' * is[co...])
-        ΔtL = _fourthroot_pullback(ΔisqsL[co...], isqsL[co...], is[co...] * is[co...]')
+        ΔtR, ΔtL = ΔisqsR[co...], ΔisqsL[co...]
+        ΔtR.data .*= root_weights[co...].data
+        ΔtL.data .*= root_weights[co...].data
         add!(Δis[co...], is[co...] * (ΔtR + ΔtR') + (ΔtL + ΔtL') * is[co...])
         add!(Δs[co...], _inv_pullback(Δis[co...], is[co...]))
     end

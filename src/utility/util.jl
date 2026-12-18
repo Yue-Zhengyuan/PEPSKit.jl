@@ -1,65 +1,39 @@
-# Element-wise multiplication of TensorMaps respecting block structure
-function _elementwise_mult(a₁::AbstractTensorMap, a₂::AbstractTensorMap)
-    dst = similar(a₁)
-    for (k, b) in blocks(dst)
-        copyto!(b, block(a₁, k) .* block(a₂, k))
-    end
-    return dst
+"""
+    sdiag_pow(s, p::Real; tol=eps(real(scalartype(s)))^(3 / 4))
+
+Raise the diagonal of `s` to power `p` with PEPSKit's relative cutoff for negative powers.
+For a dense input, only the diagonal contributes to the value and the derivative.
+"""
+function sdiag_pow(s::DiagonalTensorMap, p::Real; tol::Real = eps(real(scalartype(s)))^(3 / 4))
+    return power(s, p; rtol = tol)
+end
+function sdiag_pow(s::AbstractTensorMap{T, S, 1, 1}, p::Real; kwargs...) where {T, S}
+    return TensorMap(sdiag_pow(DiagonalTensorMap(s), p; kwargs...))
 end
 
-_safe_pow(a::Number, pow::Real, tol::Real) = (pow < 0 && abs(a) < tol) ? zero(a) : a^pow
+"""Square root at a diagonal primal, allowing full matrix variations."""
+squareroot(t::AbstractTensorMap) = sdiag_pow(t, 0.5)
 
-"""
-    _maxabs(data)
+"""Fourth root at a diagonal primal, allowing full matrix variations."""
+fourthroot(t::AbstractTensorMap) = sdiag_pow(t, 0.25)
 
-Largest absolute value in `data`, equal to `norm(_, Inf)` for the diagonal storage of a
-`DiagonalTensorMap`.
-
-Returns a scalar by default.
-"""
-function _maxabs(data::AbstractArray)
-    isempty(data) && return zero(real(eltype(data)))
-    # Largest abs value of `data` (use norm(∘, Inf) to make differentiable)
-    return norm(data, Inf)
-end
-_maxabs(s::AbstractTensorMap) = _maxabs(s.data)
-
-"""
-    sdiag_pow(s, pow::Real; tol::Real=eps(real(scalartype(s)))^(3 / 4))
-
-Compute `s^pow` for a diagonal matrix `s`.
-The result preserves the scalar and storage types of `s`.
-"""
-function sdiag_pow(s::DiagonalTensorMap, pow::Real; tol::Real = eps(real(scalartype(s)))^(3 / 4))
-    spow = similar(s)
-    spow.data .= _safe_pow.(s.data, pow, tol .* _maxabs(s))
-    return spow
-end
-function sdiag_pow(
-        s::AbstractTensorMap{T, S, 1, 1}, pow::Real; tol::Real = eps(real(scalartype(s)))^(3 / 4)
-    ) where {T, S}
-    max_s = _maxabs(s)
-    spow = similar(s)
-    for (k, b) in blocks(s)
-        copyto!(
-            block(spow, k), LinearAlgebra.diagm(_safe_pow.(LinearAlgebra.diag(b), pow, tol .* max_s))
-        )
-    end
-    return spow
+"""Apply the full matrix power pullback and project to the input tensor space."""
+function _root_pullback(Δ, t, C, p)
+    Δt = zerovector(t, promote_type(scalartype(Δ), scalartype(C)))
+    MatrixAlgebraKit.power_pullback!(Δt, DiagonalTensorMap(t), DiagonalTensorMap(C), Δ, p)
+    return ProjectTo(t)(Δt)
 end
 
 function ChainRulesCore.rrule(
-        ::typeof(sdiag_pow), s::AbstractTensorMap, pow::Real;
-        tol::Real = eps(real(scalartype(s)))^(3 / 4),
-    )
-    spow = sdiag_pow(s, pow; tol)
-    spow_minus1_conj = scale!(sdiag_pow(s', pow - 1; tol), pow)
-    function sdiag_pow_pullback(c̄_)
-        c̄ = unthunk(c̄_)
-        # pow is a fixed algorithm parameter in PEPSKit, so we omit its derivative.
-        return (ChainRulesCore.NoTangent(), _elementwise_mult(c̄, spow_minus1_conj), ChainRulesCore.NoTangent())
+        f::Union{typeof(squareroot), typeof(fourthroot)}, t::AbstractTensorMap{T, S, 1, 1}
+    ) where {T, S}
+    C = f(t)
+    p = f === squareroot ? 0.5 : 0.25
+    function root_pullback(ΔC)
+        Δ = unthunk(ΔC)
+        return NoTangent(), Δ isa AbstractZero ? Δ : _root_pullback(Δ, t, C, p)
     end
-    return spow, sdiag_pow_pullback
+    return C, root_pullback
 end
 
 """
